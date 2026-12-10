@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 # 64-Maze Blitz -- optimized Python 3.13 solver (stdlib only, no numpy).
 #
-# Combines, in order of measured value:
+# Layered by measured value on the sealed practice set:
 #   1. SWAR bit-compaction for walls (one big int per maze).
-#   2. "avail-XOR" bidirectional BFS: keeps an availability mask per side and
-#      never inverts the growing visited set each layer (~1.18x, leaderboard's
-#      "-15.6% by dropping the per-layer visited inversion").
-#   3. Adaptive flat (array-queue) BFS fallback for large corridor-like mazes
-#      (low node-fraction) where a big int's per-layer cost over O(path) layers
-#      loses to visiting each cell once (~2x on perfect/corridor-heavy sets).
-#   4. Startup diet: only `os`, no `struct`/`collections`, list-queue, os._exit.
+#   2. Branchless corridor walk from S (skips long serpentine corridors at C speed).
+#   3. Adaptive flat array-queue BFS for large corridor-like mazes (low node-fraction):
+#      a big int pays O(path) layers over O(board) bits and loses to visiting each
+#      cell once. Classifier is gated behind a cheap open-cell count.
+#   4. Bidirectional avail-XOR BFS: never inverts the growing visited set each layer;
+#      the meeting test is a single AND on a maintained per-side visited mask.
+#   5. Startup diet: only `os`, list-queue, os._exit(0).
 
 import os
 
 _WALL_T = bytes(0x80 if b == 35 else 0 for b in range(256))
-_MAXN = 14884  # covers R<=120, C<=120 -> N = R*(C+2) <= 120*122 = 14640, and 122*122
+_MAXN = 14884  # 122*122; covers R,C<=120 => N = R*(C+2) <= 120*122 = 14640
 _M2 = int.from_bytes(b"\x03\x00" * ((_MAXN + 1) // 2), "little")
 _M4 = int.from_bytes(b"\x0f\x00\x00\x00" * ((_MAXN + 3) // 4), "little")
 _M8 = int.from_bytes(b"\xff\x00\x00\x00\x00\x00\x00\x00" * ((_MAXN + 7) // 8), "little")
@@ -94,35 +94,43 @@ def solve_maze(rows, R, C):
     full = (1 << N) - 1
     openm = full ^ walls
 
-    # node-fraction classifier: degree!=2 cells / open cells
-    hasL = openm & (openm << 1)
-    hasR = openm & (openm >> 1)
-    hasU = openm & (openm << W)
-    hasD = openm & (openm >> W)
-    deg2 = (hasL & hasR & ~hasU & ~hasD) | (hasU & hasD & ~hasL & ~hasR)
-    nc = (openm & ~deg2).bit_count()
+    # Classifier: gate the degree computation behind a cheap open-cell count.
     oc = openm.bit_count()
-    if oc > 3000 and nc * 100 < 42 * oc:
-        return _flat_bfs(grid, N, W, s, e)
+    if oc > 3000:
+        hasL = openm & (openm << 1)
+        hasR = openm & (openm >> 1)
+        hasU = openm & (openm << W)
+        hasD = openm & (openm >> W)
+        deg2 = (hasL & hasR & ~hasU & ~hasD) | (hasU & hasD & ~hasL & ~hasR)
+        nc = (openm & ~deg2).bit_count()
+        if nc * 100 < 42 * oc:            # < 42% junctions -> corridor-like -> flat
+            return _flat_bfs(grid, N, W, s, e)
 
-    # avail-XOR bidirectional BFS (no per-layer visited inversion)
+    # avail-XOR bidirectional BFS: expand by masking with `av`, then remove the new
+    # frontier with XOR (valid because the new frontier is a subset of `av`). We
+    # also keep a visited mask per side so the meet test is one AND (no per-layer
+    # inversion of the whole growing visited set).
     fs = 1 << s
     fe = 1 << e
     avs = openm ^ fs
     ave = openm ^ fe
+    vs = fs
+    ve = fe
     ds = 0
     de = 0
     while fs and fe:
-        if fs & (openm ^ ave):
+        if fs & ve:
             return ds + de
         nx = ((fs << 1) | (fs >> 1) | (fs << W) | (fs >> W)) & avs
         avs ^= nx
+        vs |= nx
         fs = nx
         ds += 1
-        if fe & (openm ^ avs):
+        if fe & vs:
             return ds + de
         nx = ((fe << 1) | (fe >> 1) | (fe << W) | (fe >> W)) & ave
         ave ^= nx
+        ve |= nx
         fe = nx
         de += 1
     return -1

@@ -32,12 +32,15 @@ Python big integer:
   cell once, so a classifier counts open cells and the share of
   cells whose degree is not 2 (computed with bit operations); when
   there are more than 3000 open cells and fewer than 42% of them are
-  junctions, a flat array-queue BFS is used instead.
+  junctions, a flat array-queue BFS is used instead. The degree test
+  is gated behind a cheap open-cell count, so small mazes skip it.
 - Otherwise the search runs from `S` and from `E` in strict
   alternation, keeping an availability mask per side instead of
   inverting the visited set each layer: the next frontier is
-  masked by `avail`, then `avail ^= frontier` removes it. The
-  frontiers meet at the first intersection, and the answer is the
+  masked by `avail`, then `avail ^= frontier` removes it. A per-side
+  visited mask is kept alongside it, so the meeting test is a single
+  big-int AND (no per-layer inversion of the growing visited set).
+  The frontiers meet at the first intersection, and the answer is the
   sum of the two sides' depths, which is exact: when the `S`
   frontier first meets the `E`-visited set, the meeting cell's
   `E`-distance equals the `E` side's current depth, so the sum
