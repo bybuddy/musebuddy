@@ -70,8 +70,9 @@ Measured locally (best of 5 runs, Python 3.13):
 The official local grader (`grade-local`, Python 3.13) scores the
 three public examples 100/100. On the practice test the solving
 itself (excluding Python's start-up, which the grader subtracts via
-its null-entry control) is about 13 ms: roughly 9 ms of search and
-4 ms building the wall bitboards. A straightforward deque-based BFS
+its null-entry control) is dominated by the bitwise search; building
+the wall bitboard is well under 1 ms (8-lane byte packing, about 24 µs
+for a 120×120 maze on Python 3.13). A straightforward deque-based BFS
 over the same flat grid takes about 30 ms of solving on the same
 test, and a tuple-and-set BFS about 140 ms. On a true 120×120
 serpentine corridor (answer 7,258), the corridor fast path takes
