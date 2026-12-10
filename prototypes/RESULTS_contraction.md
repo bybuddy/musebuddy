@@ -44,3 +44,23 @@ On this workload (open/braided practice), contraction pays a big build cost to s
 small search, so it loses badly. The current bitboard solver (and its flat BFS fallback
 for the few corridor-like mazes) remains the fastest thing found. Keep
 `perf/lane-walls-startup-diet`; do not merge this prototype.
+
+## Addendum: memchr-jump build (prototypes/jump_contraction.py)
+The per-cell contraction above is slow because the build walks every corridor cell in
+Python. A `bytes.find`/`rfind` jump build (walk straight runs at C speed, single-step
+only at corners, stop at the first node via a per-cell node bytearray) is correct
+(1500-maze fuzz OK, practice byte-exact) and *does* win on the one big low-node maze:
+
+| maze | cells | steps | current | flat | jump-contraction |
+|---|---|---|---|---|---|
+| #5 | 6,608 | 922 | 448 | 420 | **346** |
+| #20 | 11,514 | 455 | 494 | 1,193 | 4,665 |
+| #14 | 6,384 | 270 | 223 | 478 | 2,535 |
+| #17 | 9,360 | 126 | 171 | 1,193 | 6,167 |
+| #2 | 1,350 | 185 | 48 | 143 | 351 |
+
+It wins only when a maze is BOTH large AND low-junction (nodes/V small, long path). On the
+practice set that is #5 alone (nodes/V = 0.07); every other maze is high-junction/open,
+where Dijkstra over thousands of nodes + follow overhead loses to the one-int BFS by 5-30x.
+Used selectively for #5 only, it saves ~100 us of ~3,400 (~3%). Not worth the risk/complexity,
+and nowhere near the ~1.6x still needed.
