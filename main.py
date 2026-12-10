@@ -64,6 +64,84 @@ def _flat_bfs(grid, N, W, s, e):
                 q.append(nq)
     return -1
 
+def _jump(grid, W, N, s, e, openm):
+    # Exact corridor contraction for large low-junction ("comb/spiral") mazes:
+    # nodes = open cells with degree != 2 (+ S,E); deg-2 corridors are walked with
+    # C-speed bytes.find/rfind straight-run jumps; Dijkstra over the few nodes.
+    import heapq
+    O = openm
+    L = O & (O << 1); Rr = O & (O >> 1); U = O & (O << W); D = O & (O >> W)
+    deg2 = ((L & Rr & ~U & ~D) | (L & U & ~Rr & ~D) | (L & D & ~Rr & ~U)
+            | (Rr & U & ~L & ~D) | (Rr & D & ~L & ~U) | (U & D & ~L & ~Rr))
+    nb = O & ~deg2
+    IS = bytearray(N)
+    while nb:
+        low = nb & -nb
+        IS[low.bit_length() - 1] = 1
+        nb ^= low
+    IS[s] = 1; IS[e] = 1
+    cols = [grid[c::W] for c in range(W)]
+    ISc = [IS[c::W] for c in range(W)]
+    H = 35
+
+    def follow(u, d0):
+        prev = u; curp = u + d0
+        if grid[curp] == H:
+            return None
+        steps = 1; dcur = d0
+        while not IS[curp]:
+            fwd = -1
+            for dd in (-1, 1, -W, W):
+                q = curp + dd
+                if q != prev and grid[q] != H:
+                    fwd = q; break
+            if fwd < 0:
+                return curp, steps
+            if fwd - curp == dcur:            # straight -> jump straight run
+                if dcur == 1:
+                    wall = grid.find(b"#", curp)
+                    np = IS.find(b"\x01", curp, wall)
+                    stop = np if np >= 0 else wall - 1
+                    steps += stop - curp; prev = stop - 1; curp = stop
+                elif dcur == -1:
+                    wall = grid.rfind(b"#", 0, curp)
+                    np = IS.rfind(b"\x01", wall + 1, curp)
+                    stop = np if np >= 0 else wall + 1
+                    steps += curp - stop; prev = stop + 1; curp = stop
+                elif dcur == W:
+                    c = curp % W; wr = curp // W
+                    wallr = cols[c].find(b"#", wr)
+                    np = ISc[c].find(b"\x01", wr, wallr)
+                    stopr = np if np >= 0 else wallr - 1
+                    stop = stopr * W + c; steps += stopr - wr; prev = stop - W; curp = stop
+                else:
+                    c = curp % W; wr = curp // W
+                    wallr = cols[c].rfind(b"#", 0, wr)
+                    np = ISc[c].rfind(b"\x01", wallr + 1, wr)
+                    stopr = np if np >= 0 else wallr + 1
+                    stop = stopr * W + c; steps += wr - stopr; prev = stop + W; curp = stop
+            else:                              # corner -> single step
+                prev, curp = curp, fwd; steps += 1; dcur = fwd - prev
+        return curp, steps
+
+    INF = float("inf")
+    dist = {s: 0}; pq = [(0, s)]
+    while pq:
+        du, u = heapq.heappop(pq)
+        if du > dist.get(u, INF):
+            continue
+        if u == e:
+            return du
+        for d0 in (-1, 1, -W, W):
+            res = follow(u, d0)
+            if res is not None:
+                v, st = res
+                nd = du + st
+                if nd < dist.get(v, INF):
+                    dist[v] = nd; heapq.heappush(pq, (nd, v))
+    return dist.get(e, -1)
+
+
 def solve_maze(rows, R, C):
     grid, W = _border(rows, C)
     N = len(grid)
@@ -84,6 +162,8 @@ def solve_maze(rows, R, C):
         hasD = openm & (openm >> W)
         deg2 = (hasL & hasR & ~hasU & ~hasD) | (hasU & hasD & ~hasL & ~hasR)
         nc = (openm & ~deg2).bit_count()
+        if nc * 100 < 15 * oc:            # very corridor-like -> jump contraction
+            return _jump(grid, W, N, s, e, openm)
         if nc * 100 < 42 * oc:
             return _flat_bfs(grid, N, W, s, e)
     # avail-XOR + visited-mask meeting + 5-op expansion
